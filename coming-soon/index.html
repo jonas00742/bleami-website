@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>bleami.at</title>
+<meta name="theme-color" content="#0a1638">
+<style>
+@font-face { font-family: "Schibsted Grotesk"; src: url("fonts/schibsted-grotesk.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+
+:root {
+  --light: #fff;
+  --dark: #050a14;
+  --margin: max(clamp(24px, 5vw, 72px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --bottom-text: var(--light);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { background: #0c1836; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  height: 100vh; height: 100dvh; overflow: hidden; position: relative;
+  font-family: "Schibsted Grotesk", system-ui, "Segoe UI", sans-serif;
+  color: var(--light);
+  /* Without JavaScript: a still dawn */
+  background: linear-gradient(#0a1638 0%, #152957 38%, #2c4a7a 64%, #55678a 82%, #7a6a7e 92%, #8a6468 100%);
+}
+canvas, .grain { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+
+/* A grid over the whole window, the content sits at the bottom */
+.layout {
+  position: absolute; inset: 0;
+  padding: 0 var(--margin) calc(var(--margin) - 12px + env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: 1fr auto; column-gap: 32px; align-content: end;
+  color: var(--bottom-text);
+}
+.text { grid-area: 1 / 1; align-self: last baseline; }
+h1 { font-size: clamp(3.25rem, 2rem + 4.4vw, 6rem); font-weight: 500; line-height: 1; letter-spacing: -.035em; margin-left: -.045em; }
+.lines { transition: opacity .18s; }
+.lines.swapping { opacity: 0; }
+.line { font-size: clamp(1.125rem, .95rem + .8vw, 1.75rem); font-weight: 500; line-height: 1.3; letter-spacing: -.008em; margin-top: .9rem; text-wrap: balance; }
+.en { font-size: clamp(.9375rem, .88rem + .22vw, 1.0625rem); font-weight: 400; line-height: 1.4; margin-top: .3rem; opacity: var(--faint-en, 1); }
+/* Only as wide as the text, so the text cursor does not appear next to it */
+h1, .line, .en { width: fit-content; }
+
+nav { grid-area: 1 / 2; align-self: end; align-self: last baseline; display: flex; gap: 22px; font-size: .875rem; font-weight: 400; }
+a { color: inherit; text-decoration: none; padding: 12px 6px; margin: -12px -6px; opacity: var(--faint-nav, 1); transition: opacity .2s; }
+a:hover, a:focus-visible { opacity: 1; }
+a:hover { text-decoration: underline; text-underline-offset: .3em; text-decoration-thickness: 1px; }
+a:focus-visible, button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 2px; }
+
+/* Time slider: a hairline with a dot */
+input { --thumb: 11px; display: none; grid-area: 2 / 1 / 3 / 3; appearance: none; -webkit-appearance: none; width: 100%; height: 44px; margin-top: 14px; background: none; color: inherit; cursor: pointer; touch-action: none; outline: none; }
+input::-webkit-slider-runnable-track { height: 1px; background: color-mix(in srgb, currentColor 46%, transparent); }
+input::-moz-range-track { height: 1px; background: color-mix(in srgb, currentColor 46%, transparent); }
+input::-webkit-slider-thumb { -webkit-appearance: none; width: var(--thumb); height: var(--thumb); margin-top: calc(.5px - var(--thumb) / 2); border: 0; border-radius: 50%; background: currentColor; transition: transform .25s ease; }
+input::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; border-radius: 50%; background: currentColor; transition: transform .25s ease; }
+input:hover::-webkit-slider-thumb, input:active::-webkit-slider-thumb { transform: scale(1.35); }
+input:hover::-moz-range-thumb, input:active::-moz-range-thumb { transform: scale(1.35); }
+input:focus-visible::-webkit-slider-thumb { outline: 2px solid currentColor; outline-offset: 5px; }
+input:focus-visible::-moz-range-thumb { outline: 2px solid currentColor; outline-offset: 5px; }
+@media (pointer: coarse) { input { --thumb: 13px; } }
+
+/* Clock: top right on desktop, at the line on phones */
+.clock { display: none; position: absolute; top: calc(var(--margin) - 8px + env(safe-area-inset-top)); right: var(--margin); align-items: center; gap: 4px; color: var(--light); }
+time { font-size: 1.125rem; font-weight: 500; line-height: 1.4; font-variant-numeric: tabular-nums; }
+time span { font-variant-numeric: normal; padding: 0 .06em; }
+/* Only appears once someone has picked another time */
+button { display: grid; place-items: center; width: 40px; height: 40px; margin: -8px 0; color: inherit; background: none; border: 0; border-radius: 50%; cursor: pointer; visibility: hidden; opacity: 0; transition: opacity .25s, visibility .25s; }
+button.visible { visibility: visible; opacity: .8; }
+button.visible:hover, button.visible:focus-visible { opacity: 1; }
+button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: rotate .4s; }
+button:hover svg { rotate: -40deg; }
+
+.js input { display: block; }
+.js .clock { display: flex; }
+.js body { touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; cursor: grab; }
+.js body.dragging { cursor: grabbing; }
+.js a { cursor: pointer; }
+/* Text behaves like on any other page: text cursor, select, copy */
+.js :is(h1, .line, .en, time) { cursor: text; user-select: text; -webkit-user-select: text; }
+.js .dragging * { cursor: grabbing; }
+::selection { background: color-mix(in srgb, currentColor 28%, transparent); }
+
+/* Phone in portrait and small windows (narrow and low: no room for the links next to the text):
+   clock and links sit below the line */
+@media (max-width: 700px) and (min-height: 521px), (max-width: 480px) and (max-height: 520px) {
+  .layout { column-gap: 8px; }
+  .text { grid-area: 1 / 1 / 2 / 3; }
+  .clock { position: static; grid-area: 3 / 1; color: inherit; }
+  .clock button { order: 2; }
+  time { font-size: 1rem; line-height: 40px; }
+  nav { grid-area: 3 / 2; align-self: center; }
+}
+/* Phone in portrait: the name fills the width, everything else aligns to the same two edges */
+@media (max-width: 700px) and (min-height: 521px) {
+  .layout { --full-width: calc(100vw - 2 * var(--margin)); padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  h1 { font-size: calc(var(--full-width) * .253); letter-spacing: -.04em; line-height: .95; }
+  .line { font-size: clamp(1rem, calc(var(--full-width) / 17.6), 1.75rem); margin-top: 1.1rem; }
+  .en { font-size: .9375rem; margin-top: .25rem; }
+  input { margin-top: 18px; }
+  .clock { margin-top: 2px; }
+  nav { gap: 18px; margin-top: 2px; }
+}
+@media (max-width: 350px) { nav { gap: 14px; } }
+/* Phone in landscape */
+@media (max-height: 520px) {
+  h1 { font-size: 2.75rem; }
+  .line { font-size: 1.125rem; margin-top: .35rem; }
+  .en { margin-top: .1rem; font-size: .875rem; }
+  input { margin-top: 0; }
+}
+/* Narrow and low (small phone, split screen) */
+@media (max-width: 480px) and (max-height: 520px) {
+  .layout { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  nav { gap: 14px; }
+}
+/* Very low (heavily zoomed page): the content no longer fits, so the page can be scrolled */
+@media (max-height: 249px) {
+  html { overflow: hidden auto; }
+  body { height: 250px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  input::-webkit-slider-thumb { transition: none; }
+  input::-moz-range-thumb { transition: none; }
+  .lines, button, button svg, a { transition: none; }
+}
+</style>
+<script src="sky.js"></script>
+</head>
+<body>
+<canvas class="sky" aria-hidden="true"></canvas>
+<canvas class="air" aria-hidden="true"></canvas>
+<canvas class="air birds" aria-hidden="true"></canvas>
+<div class="grain" aria-hidden="true"></div>
+<main class="layout">
+  <div class="text">
+    <h1>bleami.at</h1>
+    <div class="lines">
+      <p class="line">Hier wird es bald hell.</p>
+      <p class="en" lang="en">Dawn is coming.</p>
+    </div>
+  </div>
+  <div class="clock">
+    <button type="button" aria-label="Zurück zur aktuellen Uhrzeit" title="Zurück zur aktuellen Uhrzeit">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.2 3.6v4.2h4.2M3.6 7.8A7.2 7.2 0 1 1 2.8 11"/></svg>
+    </button>
+    <time></time>
+  </div>
+  <input type="range" min="0" max="1439" step="1" aria-label="Uhrzeit" autocomplete="off">
+  <nav aria-label="Rechtliches">
+    <a href="impressum.html">Impressum</a>
+    <a href="datenschutz.html">Datenschutz</a>
+  </nav>
+</main>
+
+<script>
+"use strict";
+document.documentElement.classList.add("js");
+
+// The colours and the related maths helpers are in sky.js
+
+/* ---------- Readability ---------- */
+
+const GRID = 6;   // The sky is computed at a sixth of the resolution and scaled up
+
+// As faint as possible but still readable (above 4.5:1): lowest opacity for the text in an area
+function faintest(area, isDark) {
+  const w = small.width, d = image.data;
+  const x0 = Math.floor(area.left / GRID), x1 = Math.min(Math.ceil(area.right / GRID), w);
+  const y0 = Math.floor(area.top / GRID), y1 = Math.min(Math.ceil(area.bottom / GRID), small.height);
+  let Y = isDark ? 1 : 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = (y * w + x) * 4, h = luminance(LINEAR[d[i]], LINEAR[d[i + 1]], LINEAR[d[i + 2]]);
+    Y = isDark ? Math.min(Y, h) : Math.max(Y, h);
+  }
+  const ground = srgb(Y), ink = isDark ? .04 : 1;
+  for (let a = .66; a < 1; a += .02) {
+    if (contrast(linear(mix(ground, ink, a)), Y) >= 4.8) return a.toFixed(2);
+  }
+  return 1;
+}
+
+/* ---------- Drawing ---------- */
+
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+const skyCanvas = document.querySelector(".sky");
+const g = skyCanvas.getContext("2d");
+const small = document.createElement("canvas");
+const smallCtx = small.getContext("2d");
+const clock = document.querySelector("time");
+const layout = document.querySelector(".layout");
+const clockBox = document.querySelector(".clock"), backButton = document.querySelector("button");
+const linesBox = document.querySelector(".lines"), lineDe = document.querySelector(".line"), lineEn = document.querySelector(".en");
+const legalNav = document.querySelector("nav");
+const themeColor = document.querySelector("meta[name=theme-color]");
+const slider = document.querySelector("input");
+
+// Finer than 8 bit, so the dithering below can blend between two colour steps
+const FINE = new Float32Array(32769);
+for (let i = 0; i <= 32768; i++) FINE[i] = 255 * srgb(i / 32768);
+const LINEAR = Float32Array.from({ length: 256 }, (_, i) => linear(i / 255));
+
+// Like the real one, the starry sky rotates around a point, 15 degrees per hour. Visible while dragging.
+// Always the same stars: angle, distance and size come from a fixed number sequence. Few are bright, many barely visible.
+let stars = [], pole;
+function sowStars() {
+  pole = { x: viewW * .34, y: viewH * .12 };
+  const spread = Math.hypot(Math.max(pole.x, viewW - pole.x), viewH - pole.y);
+  let z = 20261228;
+  const random = () => (z = (z * 48271) % 2147483647) / 2147483647;
+  stars = Array.from({ length: Math.round(Math.PI * spread * spread / 3000) }, () => {
+    const angle = random() * 2 * Math.PI, distance = Math.sqrt(random()) * spread, shine = random() ** 2.4, tone = random();
+    return { angle, distance, shine, color: tone < .15 ? "255,226,196" : tone < .5 ? "205,220,255" : "236,241,255" };
+  });
+}
+function drawStars(minute, night, s) {
+  const rotation = minute / 1440 * 2 * Math.PI, clearRadius = track.r * 4.5;
+  for (const { angle, distance, shine, color } of stars) {
+    const x = pole.x + Math.cos(angle - rotation) * distance, y = pole.y + Math.sin(angle - rotation) * distance;
+    if (x < 0 || x > viewW || y < 0 || y > textTop) continue;
+    if (x > clockArea.l && x < clockArea.r && y > clockArea.t && y < clockArea.b) continue;
+    // Bright stars appear first. They fade towards the text and around the moon.
+    const a = clamp(night * 1.7 - (1 - shine) * .7) * (.36 + .6 * shine) * (1 - smoothstep(textTop * .55, textTop, y))
+            * (1 - s.opacity * (1 - smoothstep(track.r * 1.3, clearRadius, Math.hypot(x - s.x, y - s.y))));
+    if (a < .02) continue;
+    g.fillStyle = `rgba(${color},${a.toFixed(3)})`;
+    g.beginPath(); g.arc(x, y, .5 + .95 * shine, 0, 7); g.fill();
+  }
+}
+
+// Fine grain against colour banding: its own static layer above the sky
+const grainLayer = document.querySelector(".grain");
+{
+  const grain = document.createElement("canvas");
+  grain.width = grain.height = 256;
+  const k = grain.getContext("2d"), d = k.createImageData(256, 256);
+  for (let i = 0; i < d.data.length; i += 4) {
+    const n = Math.random() + Math.random() + Math.random() - 1.5;   // roughly normally distributed
+    d.data[i] = d.data[i + 1] = d.data[i + 2] = n > 0 ? 255 : 0;
+    d.data[i + 3] = Math.abs(n) * 6;
+  }
+  k.putImageData(d, 0, 0);
+  grainLayer.style.backgroundImage = `url(${grain.toDataURL()})`;
+}
+
+let viewW = 0, viewH = 0, density = 1, track, clockArea, enArea, navArea, textTop, image, dither;
+
+function measure() {
+  viewW = document.body.clientWidth; viewH = document.body.clientHeight;
+  density = Math.min(devicePixelRatio || 1, 2);
+  skyCanvas.width = Math.round(viewW * density); skyCanvas.height = Math.round(viewH * density);
+  small.width = Math.ceil(viewW / GRID); small.height = Math.ceil(viewH / GRID);
+  image = smallCtx.createImageData(small.width, small.height);
+  grainLayer.style.backgroundSize = 256 / Math.max(1, Math.round(devicePixelRatio || 1)) + "px";
+  dither = new Float32Array(small.width * small.height);
+  for (let i = 0; i < dither.length; i++) dither[i] = Math.random() + Math.random() - 1;
+
+  clock.textContent ||= "00:00";   // placeholder for measuring
+  // Position on the page, even while scrolled
+  const boxOf = el => { const f = el.getBoundingClientRect(); return { left: f.left, right: f.right, top: f.top + scrollY, bottom: f.bottom + scrollY }; };
+  // On phones the clock sits at the bottom near the text, so the sky needs no calm spot for it at the top
+  const offscreen = { left: -1e5, right: -1e5, top: -1e5, bottom: -1e5 };
+  const u = getComputedStyle(clockBox).position === "absolute" ? boxOf(clockBox) : offscreen;
+  clockArea = { l: u.left - 16, r: u.right + 16, t: u.top - 12, b: u.bottom + 12 };
+  textTop = boxOf(document.querySelector(".text")).top - 12;
+  navArea = boxOf(legalNav);
+  const e = boxOf(lineEn), t = boxOf(linesBox);
+  enArea = { left: e.left, right: Math.min(t.right, e.left + 340), top: e.top, bottom: e.bottom };
+
+  // The track of sun and moon stays above the text
+  const r = clamp(Math.min(viewW, viewH) * (viewW < 700 ? .075 : .042), 22, 44);
+  const margin = parseFloat(getComputedStyle(layout).paddingLeft);
+  const low = Math.max(textTop - r - 20, viewH * .2);
+  const high = Math.min(Math.max(viewH * .16, clockArea.b + r), low);
+  track = { r, left: margin + r, right: viewW - margin - r, low, high };
+  sowStars();
+
+  // Clouds are soft: a small image scaled up by the browser looks the same and costs little
+  for (const [canvas, ctx, scale] of [[cloudCanvas, cloudCtx, 1 / 3], [birdCanvas, birdCtx, density]]) {
+    canvas.width = Math.round(viewW * scale); canvas.height = Math.round(textTop * scale);
+    canvas.style.height = textTop + "px";
+    ctx.setTransform(canvas.width / viewW, 0, 0, canvas.height / textTop, 0, 0);
+  }
+  windMinute = -1;
+}
+
+// Where are sun or moon, and how clearly do they show?
+function celestialBody(minute) {
+  const { isSun, p, elevation } = orbit(minute), h = mod(minute) / 60;
+  const opacity = isSun ? fadeWindow(h, 5.75, 6.2, 19.35, 19.8) : 1 - fadeWindow(h, 4.4, 5.1, 20.6, 21.1);
+  return { isSun, opacity, elevation, x: mix(track.left, track.right, p), y: mix(track.low, track.high, elevation) };
+}
+
+// "side" glides from 0 to 1 when the text colour changes, so the sky does not jump
+function draw(minute, side) {
+  const stops = skyAt(minute), s = celestialBody(minute), h = mod(minute) / 60;
+  // Right after the switch the sky behind the text stays close to the limit and only then opens up
+  const ceiling = MIN_BEHIND_DARK + 6 * Math.max(lowerLuminance(stops) - THRESHOLD, 0);
+  const low = 1 - smoothstep(.1, .6, s.elevation);     // 1 = sun just above the horizon
+
+  const core = s.isSun ? [1, mix(.97, .6, low), mix(.86, .26, low)] : [.71, .76, .85];
+  // High up the halo is cool white (otherwise it looks violet on blue), golden in the middle, orange low down
+  const [from, to, u] = low < .5 ? [[.5, .79, 1], [1, .84, .55], low * 2] : [[1, .84, .55], [1, .34, .07], low * 2 - 1];
+  const halo = s.isSun ? from.map((c, i) => mix(c, to[i], u)) : [.2, .34, .66];
+  const strength = s.opacity * (s.isSun ? 1 : .3);
+  const spread = s.isSun ? .07 * (1 - .85 * low) : .03;
+
+  // Twilight glow on the horizon: left in the morning, right in the evening
+  const dawn = Math.exp(-(((h - 5.9) / .8) ** 2)), dusk = Math.exp(-(((h - 19.35) / .75) ** 2));
+  const glow = h < 12 ? { a: .42 * dawn, x: viewW * .12, f: [1, .36, .17] } : { a: .46 * dusk, x: viewW * .88, f: [1, .24, .05] };
+
+  const w = small.width, rows = small.height, d = image.data;
+  const fx = viewW / w, fy = viewH / rows, fade = viewH * .34, clockFade = 40;
+  // The glow falls off to the sides and upwards: the share per column is computed up front
+  const glowColumn = new Float64Array(w);
+  for (let k = 0; k < w; k++) glowColumn[k] = Math.exp(-2 * (((k + .5) * fx - glow.x) / (viewW * .7)) ** 2);
+  for (let j = 0, i = 0; j < rows; j++) {
+    const y = (j + .5) * fy;
+    const row = fromOklab(colorAt(stops, y / viewH));
+    const wBottom = smoothstep(textTop - fade, textTop, y);
+    const glowRow = glow.a * Math.exp(-2 * ((y - viewH) / (viewH * .34)) ** 2);
+    const dy = Math.max(clockArea.t - y, 0, y - clockArea.b);
+    for (let k = 0; k < w; k++, i += 4) {
+      const x = (k + .5) * fx;
+      let r = row[0], gr = row[1], b = row[2];
+      // Distance to the clock: the halo is toned down there so the digits stay readable
+      const dx = Math.max(clockArea.l - x, 0, x - clockArea.r);
+      const toClock = Math.sqrt(dx * dx + dy * dy);
+
+      if (glow.a > .004) {
+        const a = glowRow * glowColumn[k];
+        r += (glow.f[0] - r) * a; gr += (glow.f[1] - gr) * a; b += (glow.f[2] - b) * a;
+      }
+      if (strength > 0) {
+        const e = Math.sqrt((x - s.x) ** 2 + (y - s.y) ** 2) / track.r;
+        const a = strength * (.3 + .7 * smoothstep(0, 340, toClock)) * (.5 * Math.exp(-((e / 2) ** 2)) + .2 * Math.exp(-e / 3.2) + spread * Math.exp(-e / 10));
+        r += (halo[0] - r) * a; gr += (halo[1] - gr) * a; b += (halo[2] - b) * a;
+      }
+
+      // Text behind the clock is always light
+      const wClock = 1 - smoothstep(0, clockFade, toClock);
+      if (wClock > 0) {
+        const Y = luminance(r, gr, b);
+        if (Y > MAX_BEHIND_LIGHT) { const f = 1 - wClock * (1 - MAX_BEHIND_LIGHT / Y); r *= f; gr *= f; b *= f; }
+      }
+      if (wBottom > 0) {
+        const Y = luminance(r, gr, b);
+        const forLight = Math.min(Y, MAX_BEHIND_LIGHT), forDark = clamp(Y, MIN_BEHIND_DARK, ceiling);
+        const f = mix(1, mix(forLight, forDark, side) / Y, wBottom);   // hue stays, only the luminance changes
+        r = Math.min(r * f, 1); gr = Math.min(gr * f, 1); b = Math.min(b * f, 1);
+      }
+      const n = dither[i >> 2];
+      d[i] = FINE[r * 32768 | 0] + n; d[i + 1] = FINE[gr * 32768 | 0] + n; d[i + 2] = FINE[b * 32768 | 0] + n; d[i + 3] = 255;
+    }
+  }
+  smallCtx.putImageData(image, 0, 0);
+
+  g.setTransform(density, 0, 0, density, 0, 0);
+  g.drawImage(small, 0, 0, w, rows, 0, 0, viewW, viewH);
+
+  const night = 1 - fadeWindow(h, 3.6, 5, 20.8, 23);
+  if (night > 0) drawStars(minute, night, s);
+
+  if (s.opacity > 0) drawDisc(s, core);
+
+  const isDark = side >= .5;
+  layout.style.setProperty("--bottom-text", isDark ? "var(--dark)" : "var(--light)");
+  layout.style.setProperty("--faint-en", faintest(enArea, isDark));
+  layout.style.setProperty("--faint-nav", faintest(navArea, isDark));
+  showLine(minute);
+  // Middle of the top and bottom row. Whole pixels, otherwise the colour channels shift on odd widths.
+  const css = p => `rgb(${d[p * 4]},${d[p * 4 + 1]},${d[p * 4 + 2]})`, middle = w >> 1, topColor = css(middle), bottomColor = css((rows - 1) * w + middle);
+  if (themeColor.content !== topColor) themeColor.content = topColor;
+  document.documentElement.style.background = bottomColor;
+  startWind();
+  const m = mod(Math.round(minute));
+  const time = String(m / 60 | 0).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+  if (clock.dateTime !== time) {
+    clock.dateTime = time;
+    clock.innerHTML = time.replace(":", "<span>:</span>");
+  }
+}
+
+function drawDisc(s, core) {
+  const rgb = core.map(c => Math.round(255 * srgb(c))).join(), color = a => `rgba(${rgb},${a})`;
+  const r = s.isSun ? track.r : track.r * .8;
+  g.save();
+  g.globalAlpha = s.opacity * (s.isSun ? 1 : .88);
+  const v = g.createRadialGradient(s.x, s.y, 0, s.x, s.y, r * 1.14);
+  v.addColorStop(0, color(1));
+  v.addColorStop(.8, color(1));
+  v.addColorStop(.86, color(.8));
+  v.addColorStop(.91, color(.34));
+  v.addColorStop(.96, color(.1));
+  v.addColorStop(1, color(0));
+  g.fillStyle = v;
+  g.beginPath(); g.arc(s.x, s.y, r * 1.14, 0, 7); g.fill();
+  if (!s.isSun) {
+    // The lunar maria, only hinted at
+    g.beginPath(); g.arc(s.x, s.y, r * .93, 0, 7); g.clip();
+    for (const [mx, my, mr, a] of [[-.3, -.36, .42, .24], [.22, -.34, .3, .2], [.36, .02, .34, .18], [-.5, .08, .36, .16], [.06, .46, .26, .12]]) {
+      const x = s.x + mx * r, y = s.y + my * r, f = g.createRadialGradient(x, y, 0, x, y, mr * r);
+      f.addColorStop(0, `rgba(92,108,140,${a})`);
+      f.addColorStop(.55, `rgba(92,108,140,${a * .7})`);
+      f.addColorStop(1, "rgba(92,108,140,0)");
+      g.fillStyle = f;
+      g.fillRect(x - mr * r, y - mr * r, 2 * mr * r, 2 * mr * r);
+    }
+  }
+  g.restore();
+}
+
+/* ---------- Clouds and birds ---------- */
+
+const cloudCanvas = document.querySelector(".air"), cloudCtx = cloudCanvas.getContext("2d");
+const birdCanvas = document.querySelector(".birds"), birdCtx = birdCanvas.getContext("2d");
+let windFrame = 0, windTimeout = 0, windMinute = -1, cloudsDrawnAt = 0, birdsDrawnAt = 0;
+
+// Light on the clouds: hour, upper colour, lower colour, opacity. At night the sky belongs to the stars.
+const CLOUD_LIGHT = [
+  [4.6, [90, 96, 140], [120, 104, 140], 0],
+  [5.2, [128, 112, 156], [190, 130, 150], .45],
+  [5.8, [214, 160, 176], [255, 170, 130], .75],
+  [6.6, [255, 222, 196], [255, 206, 160], .8],
+  [8, [255, 250, 242], [255, 244, 230], .8],
+  [12, [255, 255, 255], [255, 255, 255], .8],
+  [16.5, [255, 250, 240], [255, 240, 218], .8],
+  [18.3, [255, 228, 196], [255, 204, 140], .85],
+  [19.3, [250, 178, 150], [255, 150, 96], .85],
+  [19.9, [190, 120, 150], [226, 124, 120], .65],
+  [20.5, [110, 96, 146], [150, 104, 140], .3],
+  [21.1, [80, 84, 130], [100, 90, 130], 0],
+];
+function cloudLight(h) {
+  if (h <= CLOUD_LIGHT[0][0] || h >= CLOUD_LIGHT.at(-1)[0]) return null;
+  const i = CLOUD_LIGHT.findIndex(l => l[0] > h), a = CLOUD_LIGHT[i - 1], b = CLOUD_LIGHT[i], u = (h - a[0]) / (b[0] - a[0]);
+  const color = k => a[k].map((c, j) => Math.round(mix(c, b[k][j], u))).join();
+  return { upper: color(1), lower: color(2), opacity: .86 * mix(a[3], b[3], u) };
+}
+
+// A seamlessly repeating strip of veil clouds. Computed in small chunks so nothing stutters.
+let cloud = null, cloudSince = 0;
+{
+  const W = 768, Z = 288, table = Float32Array.from({ length: 4096 }, Math.random);
+  const lattice = (x, y) => table[(Math.imul(x, 374761393) + Math.imul(y, 668265263) >>> 13) & 4095];
+  const noise = (x, y, period) => {
+    const x0 = Math.floor(x), y0 = Math.floor(y), u = smoothstep(0, 1, x - x0), v = smoothstep(0, 1, y - y0);
+    const l = mod(x0, period), r = (l + 1) % period;
+    return mix(mix(lattice(l, y0), lattice(r, y0), u), mix(lattice(l, y0 + 1), lattice(r, y0 + 1), u), v);
+  };
+  const layers = (x, y, period, n) => {
+    let s = 0, a = .5, total = 0;
+    for (let i = 0; i < n; i++) { s += a * noise(x, y + i * 31, period); total += a; x *= 2; y *= 2; period *= 2; a *= .5; }
+    return s / total;
+  };
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = Z;
+  const f = canvas.getContext("2d"), pixels = f.createImageData(W, Z), px = pixels.data;
+  let row = 0;
+  const step = () => {
+    for (const end = Math.min(row + 8, Z); row < end; row++) for (let i = 0; i < W; i++) {
+      const u = i / W, v = row / Z;
+      const cluster = smoothstep(.49, .77, layers(u * 3, v * 2.4 + 50, 3, 3));
+      let opacity = 0;
+      if (cluster > 0) {   // no fibres needed outside the cloud groups
+        const bend = layers(u * 3, v * 2, 3, 2) - .5;
+        opacity = 255 * cluster * smoothstep(.26, .8, layers(u * 5 + bend * 1.6, v * 15 + bend * 7, 5, 4));
+      }
+      const p = (row * W + i) * 4;
+      px[p] = px[p + 1] = px[p + 2] = 255; px[p + 3] = opacity;
+    }
+    if (row < Z) return setTimeout(step);
+    f.putImageData(pixels, 0, 0);
+    cloud = canvas; cloudSince = performance.now(); startWind();
+  };
+  setTimeout(step, 60);
+}
+
+function drawClouds(t, l, minute) {
+  const fadeIn = reducedMotion.matches ? 1 : smoothstep(0, 1600, t - cloudSince), wind = reducedMotion.matches ? 0 : t * .0026;
+  const s = celestialBody(minute);
+  for (const [size, speed, weight] of [[1, 1, 1], [1.7, .55, .6]]) {
+    const z = textTop * size, w = Math.max(viewW * 1.15, textTop * 2.3) * size;
+    cloudCtx.globalAlpha = weight;
+    for (let x = ((wind + minute / 60 * viewW * .1) * speed + 300 * size) % w - w; x < viewW; x += w) if (x + w > 0) cloudCtx.drawImage(cloud, x, (textTop - z) * .3, w, z);
+  }
+  cloudCtx.globalAlpha = 1;
+  const fill = (type, style) => { cloudCtx.globalCompositeOperation = type; cloudCtx.fillStyle = style; cloudCtx.fillRect(0, 0, viewW, textTop); };
+  const color = cloudCtx.createLinearGradient(0, 0, 0, textTop);
+  color.addColorStop(0, `rgba(${l.upper},${l.opacity * fadeIn})`); color.addColorStop(1, `rgba(${l.lower},${l.opacity * fadeIn})`);
+  fill("source-in", color);
+  // They dissolve towards the text
+  const fade = cloudCtx.createLinearGradient(0, 0, 0, textTop);
+  fade.addColorStop(0, "rgba(0,0,0,.75)"); fade.addColorStop(.35, "#000"); fade.addColorStop(.62, "rgba(0,0,0,.75)"); fade.addColorStop(1, "rgba(0,0,0,0)");
+  fill("destination-in", fade);
+  // Only a wisp remains in front of the sun, the clock stays clear
+  const hole = (x, y, inner, outer, a) => {
+    const v = cloudCtx.createRadialGradient(x, y, inner, x, y, outer);
+    v.addColorStop(0, `rgba(0,0,0,${a})`); v.addColorStop(1, "rgba(0,0,0,0)");
+    fill("destination-out", v);
+  };
+  if (s.isSun) hole(s.x, s.y, track.r * .8, track.r * 2.6, .6 * s.opacity);
+  if (clockArea.l > 0) hole((clockArea.l + clockArea.r) / 2, (clockArea.t + clockArea.b) / 2, (clockArea.r - clockArea.l) * .56, (clockArea.r - clockArea.l) * 2.3, 1);
+  cloudCtx.globalCompositeOperation = "source-over";
+}
+
+// Now and then a loose flock passes by, sometimes flapping, sometimes gliding
+let flock = null, nextFlock = performance.now() + 5000;
+function launchFlock(t) {
+  const narrow = viewW < 700, distance = narrow ? 11 : 16, n = 11 + Math.floor(Math.random() * 9), random = w => (Math.random() - .5) * w;
+  const birds = Array.from({ length: n }, (_, i) => {
+    const slot = i - n * .42;
+    return { lag: Math.abs(slot) * distance + random(distance * 1.5), offset: slot * distance * .5 + random(distance * 1.3), phase: Math.random() * 6.3, glide: Math.random() * 6.3, s: (narrow ? 4 : 5.4) * (.85 + Math.random() * .3) };
+  });
+  flock = { t, birds, speed: narrow ? .036 : .054, direction: Math.random() < .5 ? 1 : -1, y: textTop * (.28 + Math.random() * .25), arc: textTop * (.05 + Math.random() * .12) };
+}
+function scareBirds() { flock = null; birdCtx.clearRect(0, 0, viewW, textTop); }
+function drawBirds(t, h) {
+  // Only in the morning (about 6 to 9) and in the evening (about 17 to 20)
+  const daytime = fadeWindow(h, 5.5, 6, 8.7, 9.2) + fadeWindow(h, 16.7, 17.2, 19.5, 20);
+  if (!daytime) { if (flock) scareBirds(); return; }
+  if (!flock) { if (t > nextFlock && daytime > .5) launchFlock(t); else return; }
+  const { birds, speed, direction, y, arc } = flock, travelled = (t - flock.t) * speed, fullWay = viewW + 320;
+  if (travelled > fullWay) { scareBirds(); nextFlock = t + 35000 + Math.random() * 40000; return; }
+  birdCtx.clearRect(0, 0, viewW, textTop);
+  birdCtx.strokeStyle = h < 6.75 || h > 18.4 ? "#2a2238" : "#1d3150";   // warmer in twilight
+  birdCtx.globalAlpha = daytime * .72; birdCtx.lineWidth = 1.25; birdCtx.lineCap = birdCtx.lineJoin = "round";
+  birdCtx.beginPath();
+  for (const v of birds) {
+    const p = travelled - v.lag - 20, x = direction > 0 ? p : viewW - p;
+    if (x < -20 || x > viewW + 20) continue;
+    const birdY = y + v.offset - arc * Math.sin(Math.PI * p / fullWay) + 4 * Math.sin(t * .0007 + v.glide);
+    const flapping = smoothstep(.3, .6, .5 + .5 * Math.sin(t * .0008 + v.glide * .4));
+    const lift = mix(.22, Math.sin(t * .0125 + v.phase) * .75, flapping), span = v.s * (1 - .25 * Math.abs(lift));
+    birdCtx.moveTo(x - span, birdY - lift * v.s);
+    birdCtx.quadraticCurveTo(x - span * .45, birdY - (lift * .6 + .28) * v.s, x, birdY);
+    birdCtx.quadraticCurveTo(x + span * .45, birdY - (lift * .6 + .28) * v.s, x + span, birdY - lift * v.s);
+  }
+  birdCtx.stroke();
+  birdCtx.globalAlpha = 1;
+}
+
+// Runs only during the day and only while the page is visible.
+// Clouds drift slowly, about ten frames per second are enough. With birds it is thirty.
+function airFrame(t) {
+  windFrame = 0;
+  const h = mod(shown) / 60, l = cloudLight(h), alive = l && !reducedMotion.matches;
+  if (!alive || shown !== windMinute || t - cloudsDrawnAt > 80) {
+    windMinute = shown; cloudsDrawnAt = t;
+    cloudCtx.clearRect(0, 0, viewW, textTop);
+    if (l && cloud) drawClouds(t, l, shown);
+  }
+  if (!alive) { scareBirds(); return; }
+  if (t - birdsDrawnAt > 30) { birdsDrawnAt = t; drawBirds(t, h); }
+  if (document.hidden) return;
+  if (flock) startWind(); else windTimeout = setTimeout(startWind, 90);
+}
+function startWind() { clearTimeout(windTimeout); windFrame ||= requestAnimationFrame(airFrame); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { scareBirds(); startWind(); } });
+
+/* ---------- The lines ---------- */
+
+// Each line applies from its time until the next one. At most about 36 characters, otherwise it wraps on phones.
+const LINES = [
+  ["00:00", "Alles schläft. Diese Seite auch.", "Everyone’s asleep. So is this site."],
+  ["04:20", "Hier wird es bald hell.", "Dawn is coming."],
+  ["06:15", "Hell ist es schon. Fertig noch nicht.", "It’s light already. Just not finished yet."],
+  ["10:00", "Der Tag läuft. Die Seite noch nicht.", "The day is up and running. The site isn’t yet."],
+  ["12:00", "Mittagspause. Danach geht es weiter.", "Lunch break. Back to work after."],
+  ["14:00", "Die Sonne ist schon weiter als ich.", "The sun is further along than I am."],
+  ["17:15", "Schönes Licht. Die Seite fehlt noch.", "Lovely light. The site is still missing."],
+  ["19:50", "Für heute ist fast Feierabend.", "Almost done for today."],
+  ["22:00", "Gute Nacht. Das hier dauert noch.", "Good night. This will take a while."],
+].map(([since, de, en]) => ({ since: toMinutes(since), de, en }));
+
+let currentLine = null, swapTimeout = 0;
+function showLine(minute) {
+  const m = mod(Math.round(minute)), next = LINES.findLast(s => s.since <= m);
+  if (next === currentLine) return;
+  const apply = () => { lineDe.textContent = next.de; lineEn.textContent = next.en; linesBox.classList.remove("swapping"); };
+  const immediately = !currentLine || reducedMotion.matches;
+  currentLine = next;
+  clearTimeout(swapTimeout);
+  if (immediately) return apply();
+  linesBox.classList.add("swapping");
+  swapTimeout = setTimeout(apply, 180);
+}
+
+/* ---------- Time and controls ---------- */
+
+let target = currentMinute(), shown = target, side = textSide(target), followsClock = true, frame = 0, lastTime = 0;
+const QUICK = 170, GENTLE = 480;
+let inertia = QUICK;
+
+// Sync slider and button with the chosen time
+function updateControls() {
+  const m = mod(Math.round(target));
+  slider.value = m;
+  slider.setAttribute("aria-valuetext", `${m / 60 | 0}:${String(m % 60).padStart(2, "0")} Uhr`);
+  backButton.classList.toggle("visible", !followsClock);
+}
+
+function animate() {
+  updateControls();
+  if (reducedMotion.matches) shown = target;
+  if (!frame) { lastTime = performance.now(); frame = requestAnimationFrame(tick); }
+}
+
+function tick(t) {
+  const dt = clamp(t - lastTime, 0, 64);
+  lastTime = t;
+  shown += (target - shown) * (1 - Math.exp(-dt / inertia));
+  if (Math.abs(target - shown) < .25) shown = target;
+  const wanted = textSide(shown);
+  side = reducedMotion.matches ? wanted : side + clamp(wanted - side, -dt / 300, dt / 300);
+  draw(shown, side);
+  frame = shown === target && side === wanted ? 0 : requestAnimationFrame(tick);
+}
+
+// Shortest way around the clock to a time of day
+const nearest = m => target + mod(m - target + 720) - 720;
+const choose = m => { followsClock = false; inertia = QUICK; target = m; animate(); };
+
+slider.addEventListener("input", () => {
+  // The slider always means this one day: first subtract rounds dragged past midnight
+  shown -= Math.floor(target / 1440) * 1440;
+  choose(+slider.value);
+});
+slider.addEventListener("keydown", e => {
+  const delta = { ArrowRight: 15, ArrowUp: 15, ArrowLeft: -15, ArrowDown: -15, PageUp: 60, PageDown: -60 }[e.key];
+  if (!delta || e.altKey || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  choose(target + delta);
+});
+
+// Back to the real time, gently and the shortest way
+backButton.addEventListener("click", () => {
+  if (backButton.matches(":focus-visible")) slider.focus();   // the button disappears, the focus must not
+  followsClock = true; inertia = GENTLE; target = nearest(currentMinute()); animate();
+});
+
+// Drag horizontally: the sun follows the finger, to the right it gets later
+let drag = null;
+document.body.addEventListener("pointerdown", e => {
+  if (drag || e.button !== 0 || e.target.closest("a, input, button")) return;
+  // With a mouse, dragging selects text. On phones a long press selects, so swiping also works over text.
+  if (e.pointerType === "mouse" && e.target.closest("h1, p, time")) return;
+  getSelection().removeAllRanges();
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, active: false };
+});
+addEventListener("pointermove", e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!e.buttons) return endDrag();
+  if (!drag.active) {
+    const dx = Math.abs(e.clientX - drag.x);
+    if (dx < 4 || dx < Math.abs(e.clientY - drag.y)) return;
+    drag.active = true;
+    document.body.setPointerCapture(e.pointerId);
+    document.body.classList.add("dragging");
+  }
+  choose(target + (e.clientX - drag.x) / (track.right - track.left) * DAY_ARC_HOURS * 60);
+  drag.x = e.clientX;
+});
+function endDrag() { drag = null; document.body.classList.remove("dragging"); }
+// Only the dragging finger ends the drag, not a second one
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, e => { if (drag?.id === e.pointerId) endDrag(); });
+
+// As long as nobody has picked a time, the page follows the clock
+function followTime() {
+  if (!followsClock || document.hidden) return;
+  const m = nearest(currentMinute());
+  if (m === target) return;
+  // One minute ahead is not visible as a glide: a single new frame is enough
+  if (shown === target && m - target === 1) shown = m;
+  target = m; animate();
+}
+setInterval(followTime, 5000);
+document.addEventListener("visibilitychange", followTime);
+
+function redraw() { measure(); side = textSide(shown); draw(shown, side); }
+addEventListener("resize", redraw);
+document.fonts.ready.then(redraw);
+redraw();
+updateControls();
+</script>
+</body>
+</html>
