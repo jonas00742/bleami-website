@@ -61,14 +61,14 @@ function sowStars() {
   });
 }
 function drawStars(minute, night, s) {
-  const rotation = minute / 1440 * 2 * Math.PI, clearRadius = track.r * 4.5;
+  const rotation = minute / 1440 * 2 * Math.PI, clearRadius = track.r * mix(1.2, 4.5, s.light);
   for (const { angle, distance, shine, color } of stars) {
     const x = pole.x + Math.cos(angle - rotation) * distance, y = pole.y + Math.sin(angle - rotation) * distance;
     if (x < 0 || x > viewW || y < 0 || y > textTop) continue;
     if (x > clockArea.l && x < clockArea.r && y > clockArea.t && y < clockArea.b) continue;
     // Bright stars appear first. They fade towards the text and around the moon.
     const a = clamp(night * 1.7 - (1 - shine) * .7) * (.36 + .6 * shine) * (1 - smoothstep(textTop * .55, textTop, y))
-            * (1 - s.opacity * (1 - smoothstep(track.r * 1.3, clearRadius, Math.hypot(x - s.x, y - s.y))));
+            * (1 - s.opacity * (1 - smoothstep(track.r * .9, clearRadius, Math.hypot(x - s.x, y - s.y))));
     if (a < .02) continue;
     g.fillStyle = `rgba(${color},${a.toFixed(3)})`;
     g.beginPath(); g.arc(x, y, .5 + .95 * shine, 0, 7); g.fill();
@@ -133,14 +133,14 @@ function measure() {
 
 // Where are sun or moon, and how clearly do they show?
 function celestialBody(minute) {
-  const { isSun, p, elevation } = orbit(minute), h = mod(minute) / 60;
+  const { isSun, p, elevation } = orbit(minute), h = idealMinute(minute) / 60;
   const opacity = isSun ? fadeWindow(h, 5.75, 6.2, 19.35, 19.8) : 1 - fadeWindow(h, 4.4, 5.1, 20.6, 21.1);
-  return { isSun, opacity, elevation, x: mix(track.left, track.right, p), y: mix(track.low, track.high, elevation) };
+  return { isSun, opacity, elevation, p, light: isSun ? 1 : moonLight(), x: mix(track.left, track.right, p), y: mix(track.low, track.high, elevation) };
 }
 
 // "side" glides from 0 to 1 when the text colour changes, so the sky does not jump
 function draw(minute, side) {
-  const stops = skyAt(minute), s = celestialBody(minute), h = mod(minute) / 60;
+  const stops = skyAt(minute), s = celestialBody(minute), h = idealMinute(minute) / 60;
   // Right after the switch the sky behind the text stays close to the limit and only then opens up
   const ceiling = MIN_BEHIND_DARK + 6 * Math.max(lowerLuminance(stops) - THRESHOLD, 0);
   const low = 1 - smoothstep(.1, .6, s.elevation);     // 1 = sun just above the horizon
@@ -149,7 +149,7 @@ function draw(minute, side) {
   // High up the halo is cool white (otherwise it looks violet on blue), golden in the middle, orange low down
   const [from, to, u] = low < .5 ? [[.5, .79, 1], [1, .84, .55], low * 2] : [[1, .84, .55], [1, .34, .07], low * 2 - 1];
   const halo = s.isSun ? from.map((c, i) => mix(c, to[i], u)) : [.2, .34, .66];
-  const strength = s.opacity * (s.isSun ? 1 : .3);
+  const strength = s.opacity * (s.isSun ? 1 : .3 * s.light);
   const spread = s.isSun ? .07 * (1 - .85 * low) : .03;
 
   // Twilight glow on the horizon: left in the morning, right in the evening
@@ -228,33 +228,62 @@ function draw(minute, side) {
   }
 }
 
-function drawDisc(s, core) {
+// A disc with a soft edge
+function fillDisc(ctx, x, y, r, core) {
   const rgb = core.map(c => Math.round(255 * srgb(c))).join(), color = a => `rgba(${rgb},${a})`;
-  const r = s.isSun ? track.r : track.r * .8;
-  g.save();
-  g.globalAlpha = s.opacity * (s.isSun ? 1 : .88);
-  const v = g.createRadialGradient(s.x, s.y, 0, s.x, s.y, r * 1.14);
+  const v = ctx.createRadialGradient(x, y, 0, x, y, r * 1.14);
   v.addColorStop(0, color(1));
   v.addColorStop(.8, color(1));
   v.addColorStop(.86, color(.8));
   v.addColorStop(.91, color(.34));
   v.addColorStop(.96, color(.1));
   v.addColorStop(1, color(0));
-  g.fillStyle = v;
-  g.beginPath(); g.arc(s.x, s.y, r * 1.14, 0, 7); g.fill();
-  if (!s.isSun) {
-    // The lunar maria, only hinted at
-    g.beginPath(); g.arc(s.x, s.y, r * .93, 0, 7); g.clip();
-    for (const [mx, my, mr, a] of [[-.3, -.36, .42, .24], [.22, -.34, .3, .2], [.36, .02, .34, .18], [-.5, .08, .36, .16], [.06, .46, .26, .12]]) {
-      const x = s.x + mx * r, y = s.y + my * r, f = g.createRadialGradient(x, y, 0, x, y, mr * r);
-      f.addColorStop(0, `rgba(92,108,140,${a})`);
-      f.addColorStop(.55, `rgba(92,108,140,${a * .7})`);
-      f.addColorStop(1, "rgba(92,108,140,0)");
-      g.fillStyle = f;
-      g.fillRect(x - mr * r, y - mr * r, 2 * mr * r, 2 * mr * r);
-    }
+  ctx.fillStyle = v;
+  ctx.beginPath(); ctx.arc(x, y, r * 1.14, 0, 7); ctx.fill();
+}
+
+function drawDisc(s, core) {
+  g.save();
+  if (s.isSun) {
+    g.globalAlpha = s.opacity;
+    fillDisc(g, s.x, s.y, track.r, core);
+  } else {
+    const r = track.r * .8 * 1.14, picture = moonPicture(core);
+    g.globalAlpha = s.opacity * .88;
+    g.translate(s.x, s.y); g.rotate(moonTilt(s.p) * RAD);
+    g.drawImage(picture, -r, -r, 2 * r, 2 * r);
   }
   g.restore();
+}
+
+// The moon in its current phase, only painted again when the phase or the size changes
+const moonCanvas = document.createElement("canvas");
+let moonPainted = "";
+function moonPicture(core) {
+  const size = Math.ceil(track.r * .8 * 1.14 * 2 * density), key = size + "/" + moon;
+  if (key === moonPainted) return moonCanvas;
+  moonPainted = key;
+  moonCanvas.width = moonCanvas.height = size;
+  const k = moonCanvas.getContext("2d"), c = size / 2, r = c / 1.14;
+  fillDisc(k, c, c, r, core);
+  // The lunar maria, only hinted at
+  k.globalCompositeOperation = "source-atop";
+  for (const [mx, my, mr, a] of [[-.3, -.36, .42, .24], [.22, -.34, .3, .2], [.36, .02, .34, .18], [-.5, .08, .36, .16], [.06, .46, .26, .12]]) {
+    const x = c + mx * r, y = c + my * r, f = k.createRadialGradient(x, y, 0, x, y, mr * r);
+    f.addColorStop(0, `rgba(92,108,140,${a})`);
+    f.addColorStop(.55, `rgba(92,108,140,${a * .7})`);
+    f.addColorStop(1, "rgba(92,108,140,0)");
+    k.fillStyle = f;
+    k.fillRect(x - mr * r, y - mr * r, 2 * mr * r, 2 * mr * r);
+  }
+  // A ball lit from the side: the waxing moon shines on the right. A trace of the dark side stays visible.
+  const lightX = Math.sin(moon * RAD), lightZ = -Math.cos(moon * RAD), pixels = k.getImageData(0, 0, size, size), d = pixels.data;
+  for (let y = 0, i = 3; y < size; y++) for (let x = 0; x < size; x++, i += 4) {
+    const nx = (x + .5 - c) / r, ny = (y + .5 - c) / r, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+    d[i] *= mix(.07, 1, smoothstep(-.04, .2, nx * lightX + nz * lightZ));
+  }
+  k.putImageData(pixels, 0, 0);
+  return moonCanvas;
 }
 
 /* ---------- Clouds and birds ---------- */
@@ -391,7 +420,7 @@ function drawBirds(t, h) {
 // Clouds drift slowly, about ten frames per second are enough. With birds it is thirty.
 function airFrame(t) {
   windFrame = 0;
-  const h = mod(shown) / 60, l = cloudLight(h), alive = l && !reducedMotion.matches;
+  const h = idealMinute(shown) / 60, l = cloudLight(h), alive = l && !reducedMotion.matches;
   if (!alive || shown !== windMinute || t - cloudsDrawnAt > 80) {
     windMinute = shown; cloudsDrawnAt = t;
     cloudCtx.clearRect(0, 0, viewW, textTop);
@@ -407,22 +436,25 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { sc
 
 /* ---------- The lines ---------- */
 
-// Each line applies from its time until the next one. At most about 36 characters, otherwise it wraps on phones.
+// Each line applies from its time until the next one, in this order. Some follow the clock, some the sun.
+// At most about 36 characters, otherwise it wraps on phones.
 const LINES = [
-  ["00:00", "Alles schläft. Diese Seite auch.", "Everyone’s asleep. So is this site."],
-  ["04:20", "Hier wird es bald hell.", "Dawn is coming."],
-  ["06:15", "Hell ist es schon. Fertig noch nicht.", "It’s light already. Just not finished yet."],
-  ["10:00", "Der Tag läuft. Die Seite noch nicht.", "The day is up and running. The site isn’t yet."],
-  ["12:00", "Mittagspause. Danach geht es weiter.", "Lunch break. Back to work after."],
-  ["14:00", "Die Sonne ist schon weiter als ich.", "The sun is further along than I am."],
-  ["17:15", "Schönes Licht. Die Seite fehlt noch.", "Lovely light. The site is still missing."],
-  ["19:50", "Für heute ist fast Feierabend.", "Almost done for today."],
-  ["22:00", "Gute Nacht. Das hier dauert noch.", "Good night. This will take a while."],
-].map(([since, de, en]) => ({ since: toMinutes(since), de, en }));
+  [() => 0, "Alles schläft. Diese Seite auch.", "Everyone’s asleep. So is this site."],
+  [() => sun.dawn, "Hier wird es bald hell.", "Dawn is coming."],
+  [() => sun.rise + 15, "Hell ist es schon. Fertig noch nicht.", "It’s light already. Just not finished yet."],
+  [() => 10 * 60, "Der Tag läuft. Die Seite noch nicht.", "The day is up and running. The site isn’t yet."],
+  [() => 12 * 60, "Mittagspause. Danach geht es weiter.", "Lunch break. Back to work after."],
+  [() => 14 * 60, "Die Sonne ist schon weiter als ich.", "The sun is further along than I am."],
+  [() => mix(sun.noon, sun.set, .67), "Schönes Licht. Die Seite fehlt noch.", "Lovely light. The site is still missing."],
+  [() => sun.set + 15, "Für heute ist fast Feierabend.", "Almost done for today."],
+  // Only in the darker half of the year
+  [() => sun.dusk < 20 * 60 ? sun.dusk : Infinity, "Schon finster. Und noch nicht fertig.", "Dark already. And still not done."],
+  [() => 22 * 60, "Gute Nacht. Das hier dauert noch.", "Good night. This will take a while."],
+].map(([since, de, en]) => ({ since, de, en }));
 
 let currentLine = null, swapTimeout = 0;
 function showLine(minute) {
-  const m = mod(Math.round(minute)), next = LINES.findLast(s => s.since <= m);
+  const m = mod(Math.round(minute)), next = LINES.findLast(s => s.since() <= m);
   if (next === currentLine) return;
   const apply = () => { lineDe.textContent = next.de; lineEn.textContent = next.en; linesBox.classList.remove("swapping"); };
   const immediately = !currentLine || reducedMotion.matches;
@@ -486,7 +518,7 @@ backButton.addEventListener("click", () => {
   followsClock = true; inertia = GENTLE; target = nearest(currentMinute()); animate();
 });
 
-// Drag horizontally: the sun follows the finger, to the right it gets later
+// Drag horizontally: sun or moon follow the finger, to the right it gets later
 let drag = null;
 document.body.addEventListener("pointerdown", e => {
   if (drag || e.button !== 0 || e.target.closest("a, input, button")) return;
@@ -505,7 +537,7 @@ addEventListener("pointermove", e => {
     document.body.setPointerCapture(e.pointerId);
     document.body.classList.add("dragging");
   }
-  choose(target + (e.clientX - drag.x) / (track.right - track.left) * DAY_ARC_HOURS * 60);
+  choose(target + (e.clientX - drag.x) / (track.right - track.left) * orbit(target).span);
   drag.x = e.clientX;
 });
 function endDrag() { drag = null; document.body.classList.remove("dragging"); }

@@ -5,7 +5,7 @@ no build step and no external resources.
 
 - `index.html`, `start.css`, `start.js`: start page
 - `impressum.html`, `datenschutz.html`, `404.html` with `pages.css`, `pages.js`, `night.js`: the other pages
-- `sky.js`: sky colours by time of day, shared by all pages
+- `sky.js`: sky colours by time of day and season in Austria, sun times and moon phase, shared by all pages
 - `preview.jpg`: picture shown when the link is shared (1200 × 630)
 - `apple-touch-icon.png`: `favicon.svg` as a 180 × 180 PNG without rounded corners, for phone home screens
 
